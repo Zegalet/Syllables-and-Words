@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>เกมตะลุยโลกคำและพยางค์หรรษา</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600;700&family=Kanit:wght@400;600;800&display=swap');
+        body {
+            font-family: 'Kanit', sans-serif;
+            background: linear-gradient(180deg, #EEF2F3 0%, #8E9EAB 100%);
+            -webkit-tap-highlight-color: transparent;
+            overflow-x: hidden;
+        }
+        .font-game { font-family: 'Chakra Petch', sans-serif; }
+        .slide-in { animation: slideIn 0.4s ease-out forwards; }
+        @keyframes slideIn {
+            from { transform: translateY(30px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+        .shake { animation: shake 0.3s linear; }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-8px); }
+            40%, 80% { transform: translateX(8px); }
+        }
+        .boss-hurt { animation: bossHurt 0.4s ease-out-in; }
+        @keyframes bossHurt {
+            0%, 100% { transform: scale(1) rotate(0deg); filter: invert(0); }
+            20%, 60% { transform: scale(0.9) rotate(-5deg); filter: invert(0.5) sepia(1) saturate(5) hue-rotate(-50deg); }
+            40%, 80% { transform: scale(1.1) rotate(5deg); filter: invert(0.5) sepia(1) saturate(5) hue-rotate(-50deg); }
+        }
+        .blink-text { animation: blink 1.2s infinite; }
+        @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    </style>
+</head>
+<body class="w-full min-h-screen flex items-center justify-center p-2 select-none">
+
+    <div id="game-container" class="w-full max-w-md bg-white rounded-3xl shadow-2xl min-h-[85vh] flex flex-col relative overflow-hidden border-4 border-amber-300">
+        
+        <div id="game-header" class="hidden bg-amber-400 p-3 flex justify-between items-center text-white font-bold rounded-t-2xl">
+            <div id="header-user" class="text-sm truncate max-w-[150px]">👤 ผู้เล่น</div>
+            <div id="header-score" class="bg-amber-600 px-3 py-1 rounded-full text-sm font-game">⭐ คะแนน: 0</div>
+            <button id="btn-toggle-sound" onclick="toggleSound()" class="bg-amber-500 hover:bg-amber-600 p-1 px-2 rounded-lg text-sm transition">🔊 เสียง: เปิด</button>
+        </div>
+
+        <div id="screen-content" class="flex-1 p-4 flex flex-col justify-between">
+            </div>
+
+    </div>
+
+    <script>
+        // --- 1. ระบบจำลองเสียงเอฟเฟกต์ด้วย Web Audio API ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        let soundEnabled = true;
+
+        function playSound(type) {
+            if (!soundEnabled) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            if (type === 'click') {
+                osc.type = 'sine'; osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+            } else if (type === 'correct') {
+                osc.type = 'triangle'; osc.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+                osc.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.1); // E5
+                osc.frequency.setValueAtTime(783.99, audioCtx.currentTime + 0.2); // G5
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.3);
+            } else if (type === 'wrong') {
+                osc.type = 'sawtooth'; osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+                osc.frequency.linearRampToValueAtTime(80, audioCtx.currentTime + 0.2);
+                gain.gain.setValueAtTime(0.2, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.25);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.25);
+            } else if (type === 'win') {
+                osc.type = 'sine'; osc.frequency.setValueAtTime(587.33, audioCtx.currentTime);
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.15);
+                osc.frequency.setValueAtTime(1174.66, audioCtx.currentTime + 0.3);
+                gain.gain.setValueAtTime(0.2, audioCtx.currentTime); gain.gain.exponentialRampToValueAtTime(0.02, audioCtx.currentTime + 0.6);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.6);
+            }
+        }
+
+        function toggleSound() {
+            soundEnabled = !soundEnabled;
+            document.getElementById('btn-toggle-sound').innerText = soundEnabled ? "🔊 เสียง: เปิด" : "🔇 เสียง: ปิด";
+            playSound('click');
+        }
+
+        // --- 2. คลังข้อมูลการศึกษาเรื่อง "คำและพยางค์" (อ้างอิงจากแบบเรียนมัธยมศึกษา) ---
+        const gameData = {
+            matchItems: [
+                { word: 'ศิษย์', type: 'พยางค์ปิด (ประสม 5 ส่วน)' }, // ศ + ิ + ย + ษ์ + โท (มีตัวสะกดและตัวการันต์)
+                { word: 'แม่', type: 'พยางค์เปิด (ประสม 3 ส่วน)' }, // ม + แ + เอก (ไม่มีตัวสะกด)
+                { word: 'เล่ห์', type: 'พยางค์เปิด (ประสม 4 ส่วนพิเศษ)' }, // ล + เ + ห์ + เอก (มีตัวการันต์ ไม่มีตัวสะกด)
+                { word: 'น้องกัน', type: 'คำ 1 คำ (ประกอบด้วย 2 พยางค์)' }
+            ],
+            sortItems: [
+                { text: 'ตา (1 พยางค์)', weight: 1 },
+                { text: 'บูชา (2 พยางค์)', weight: 2 },
+                { text: 'สับปะรด (3 พยางค์)', weight: 3 },
+                { text: 'นาฬิกา (3 พยางค์)', weight: 4 },
+                { text: 'พระบรมมหาราชวัง (8 พยางค์)', weight: 8 }
+            ],
+            quizItems: [
+                { q: "เสียงในภาษาไทยข้อใดประกอบกันจนเกิดเป็น 'พยางค์'?", a: ["เสียงพยัญชนะ + เสียงสระ + เสียงวรรณยุกต์", "เสียงสระ + เสียงแปร เท่านั้น", "เสียงแท้ + เสียงดนตรี เท่านั้น", "เสียงคำมูล + เสียงคำประสม"], c: 0, exp: "พยางค์เกิดจากการเปล่งเสียงพยัญชนะ เสียงสระ และเสียงวรรณยุกต์ ออกมารวมกันพร้อมๆ กัน จะมีความหมายหรือไม่ก็ได้" },
+                { q: "คำว่า 'ศิษย์' มีโครงสร้างการประสมอักษรแบบใด?", a: ["การประสมสามส่วน", "การประสมสี่ส่วนพิเศษ", "การประสมห้าส่วน", "การประสมสี่ส่วน"], c: 2, exp: "คำว่า 'ศิษย์' ประกอบด้วย พยัญชนะต้น(ศ), สระ(ิ), วรรณยุกต์(โท), ตัวสะกด(ย) และตัวการันต์(ษ์) จึงเป็นการประสม 5 ส่วน" },
+                { q: "คำในข้อใดจัดเป็น 'พยางค์เปิด' ทั้งสองพยางค์?", a: ["เก่าแก่", "เด็กเล็ก", "ฝนตก", "จิตใจ"], c: 0, exp: "พยางค์เปิดคือพยางค์ที่ไม่มีพยัญชนะตัวสะกด คำว่า เก่า และ แก่ ไม่มีตัวสะกดทั้งคู่" },
+                { q: "คำว่า 'เล่ห์' มีส่วนประกอบใดบ้าง?", a: ["พยัญชนะต้น + สระ + วรรณยุกต์", "พยัญชนะต้น + สระ + วรรณยุกต์ + ตัวการันต์", "พยัญชนะต้น + สระ + ตัวสะกด", "พยัญชนะต้น + สระ + วรรณยุกต์ + ตัวสะกด"], c: 1, exp: "คำว่า 'เล่ห์' มี ล(พยัญชนะต้น), เ-(สระ), รูปเอก(วรรณยุกต์) และ ห์(ตัวการันต์) ไม่มีตัวสะกด จัดเป็นสี่ส่วนพิเศษ" },
+                { q: "คำว่า 'พระบรมมหาราชวัง' มีจำนวนกี่พยางค์?", a: ["6 พยางค์", "7 พยางค์", "8 พยางค์", "9 พยางค์"], c: 2, exp: "อ่านว่า พระ-บอ-รม-มะ-หา-ราด-ชะ-วัง นับรวมกันได้ทั้งหมด 8 พยางค์" },
+                { q: "ข้อใดให้คำจำกัดความของ 'คำ' ได้ถูกต้องที่สุดตามหลักภาษาไทย?", a: ["เสียงที่เปล่งออกมาแล้วต้องมี 1 พยางค์เสมอ", "เสียงที่เปล่งออกมาแล้วต้องมีความหมาย", "เสียงที่เปล่งออกมาโดยไม่มีวรรณยุกต์", "การนำคำซ้อนมาผสมกับคำซ้ำ"], c: 1, exp: "คำ คือเสียงที่เปล่งออกมาแล้ว 'ต้องมีความหมาย' จะมีกี่พยางค์ก็ได้" },
+                { q: "การนำคำมูลที่มีความหมายเหมือนกันหรือตรงข้ามกันมารวมกันเรียกว่าอะไร?", a: ["คำมูลโดด", "คำประสม", "คำซ้ำ", "คำซ้อน"], c: 3, exp: "คำซ้อน คือการนำคำมูลที่มีความหมายคล้าย ใกล้เคียง หรือตรงข้ามกัน มาเขียนคู่กัน เช่น เก่าแก่, ใหญ่โต" },
+                { q: "คำว่า 'เบอร์' (เช่น เบอร์โทรศัพท์) เป็นพยางค์ประเภทใด?", a: ["พยางค์เปิด", "พยางค์ปิด", "พยางค์สามส่วน", "พยางค์ไม่มีเสียงวรรณยุกต์"], c: 1, exp: "คำว่า 'เบอร์' ออกเสียงสะกดด้วยมาตราแม่เกย (บ + เออ + ร) จึงเป็นพยางค์ปิดที่มีตัวสะกด" },
+                { q: "คำว่า 'สับปะรด' มีจำนวนคำและพยางค์อย่างไร?", a: ["3 คำ 3 พยางค์", "1 คำ 3 พยางค์", "2 คำ 3 พยางค์", "1 คำ 1 พยางค์"], c: 1, exp: "สับปะรด มี 3 พยางค์ แต่นับเป็น '1 คำ' เพราะสื่อความหมายถึงผลไม้ชนิดเดียว" }
+            ],
+            bossItems: [
+                { q: "คำว่า 'จันทร์' ประสมอักษรแบบกี่ส่วน?", a: ["3 ส่วน", "4 ส่วน", "5 ส่วน", "4 ส่วนพิเศษ"], c: 2, exp: "จ(พยัญชนะต้น) + ั(สระ) + น(ตัวสะกด) + ทรช์(ตัวการันต์) + สามัญ(วรรณยุกต์) รวมเป็น 5 ส่วน!" },
+                { q: "คำประสม เกิดจากวิธีการใด?", a: ["การนำคำมูลมาเขียนซ้ำๆ โดยใช้ไม้ยมก", "การนำคำต่างความหมายมาเรียงต่อกันเกิดความหมายใหม่", "การเปล่งเสียงแต่ไม่มีความหมาย", "การตัดตัวการันต์ทิ้งไป"], c: 1, exp: "คำประสมคือการนำคำมูลตั้งแต่ 2 คำขึ้นไปมาสร้างเป็นคำใหม่ขึ้นมา" },
+                { q: "เสียงวรรณยุกต์ในภาษาไทย มีอีกชื่อเรียกหนึ่งว่าอะไร?", a: ["เสียงแท้", "เสียงแปร", "เสียงดนตรี", "เสียงพยัญชนะ"], c: 2, exp: "วรรณยุกต์เรียกว่าเสียงดนตรี เพราะทำให้ระดับเสียงคำสูงต่ำคล้ายตัวโน้ตดนตรีนั่นเอง" }
+            ]
+        };
+
+        // --- 3. สถานะของผู้เล่น (State) บันทึกลง LocalStorage ---
+        let player = {
+            name: '',
+            grade: '',
+            no: '',
+            score: 0,
+            unlockedLevel: 1
+        };
+
+        function loadProgress() {
+            const saved = localStorage.getItem('thai_game_player');
+            if (saved) {
+                player = JSON.parse(saved);
+                return true;
+            }
+            return false;
+        }
+
+        function saveProgress() {
+            localStorage.setItem('thai_game_player', JSON.stringify(player));
+        }
+
+        function resetProgress() {
+            localStorage.removeItem('thai_game_player');
+            player = { name: '', grade: '', no: '', score: 0, unlockedLevel: 1 };
+            showHomeScreen();
+        }
+
+        // --- 4. ฟังก์ชันสลับหน้าจอและการควบคุมหลัก ---
+        function initGame() {
+            if (loadProgress()) {
+                showLevelMap();
+            } else {
+                showHomeScreen();
+            }
+        }
+
+        function renderScreen(html) {
+            const container = document.getElementById('screen-content');
+            container.innerHTML = html;
+            // อัปเดตข้อมูลแถบหัว (Header)
+            if (player.name) {
+                document.getElementById('game-header').classList.remove('hidden');
+                document.getElementById('header-user').innerText = `👤 ${player.name} ม.${player.grade}/${player.no}`;
+                document.getElementById('header-score').innerText = `⭐ คะแนน: ${player.score}`;
+            } else {
+                document.getElementById('game-header').classList.add('hidden');
+            }
+        }
+
+        // --- หน้าที่ 1: หน้าต้อนรับ (Home Screen) ---
+        function showHomeScreen() {
+            const html = `
+                <div class="flex flex-col items-center justify-between h-full slide-in pt-6">
+                    <div class="text-center">
+                        <div class="inline-block animate-bounce bg-amber-100 p-3 rounded-full mb-2 border-2 border-amber-400">
+                            <span class="text-5xl">📖</span>
+                        </div>
+                        <h1 class="text-3xl font-extrabold text-amber-600 drop-shadow">เกมภาษาไทยหรรษา</h1>
+                        <p class="text-sm font-semibold text-gray-500 mt-1 font-game">เรื่อง: คำและพยางค์ (ม.6)</p>
+                    </div>
+
+                    <div class="w-full bg-amber-50 p-4 rounded-2xl border-2 border-amber-200 my-4 space-y-3">
+                        <h3 class="text-center font-bold text-gray-700 text-base">📝 ลงทะเบียนผู้กล้าฝึกฝนภาษาไทย</h3>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-600 mb-1">ชื่อ-นามสกุล:</label>
+                            <input type="text" id="input-name" value="${player.name}" placeholder="เด็กชาย/เด็กหญิง..." class="w-full bg-white border border-amber-300 rounded-lg p-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400">
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <label class="block text-xs font-bold text-gray-600 mb-1">ชั้น ม.6 / ห้องอะไร:</label>
+                                <input type="text" id="input-grade" value="${player.grade}" placeholder="เช่น 1 หรือ 2" class="w-full bg-white border border-amber-300 rounded-lg p-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-amber-400">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-gray-600 mb-1">เลขที่:</label>
+                                <input type="number" id="input-no" value="${player.no}" placeholder="เช่น 15" class="w-full bg-white border border-amber-300 rounded-lg p-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-amber-400">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="w-full space-y-2 pb-4">
+                        <button onclick="handleStartGame()" class="w-full bg-emerald-500 hover:bg-emerald-600 active:scale-95 text-white font-extrabold py-3 rounded-xl shadow-md text-lg transition duration-100">
+                            🎮 เริ่มเล่นเกมเลย!
+                        </button>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="alert('💡 วิธีการเล่น:\\n1. ตะลุยด่านเรียนรู้เรื่องคำและพยางค์ทั้ง 5 ด่าน\\n2. ด่าน 1-3 เป็นมินิเกมแสนสนุก ด่าน 4-5 เป็นควิซตอบคำถาม\\n3. สะสมแต้มและเอาชนะบอสใหญ่เพื่อรับใบประกาศนียบัตร!')" class="bg-blue-400 hover:bg-blue-500 text-white font-bold py-2 rounded-xl text-sm transition">
+                                💡 วิธีเล่น
+                            </button>
+                            <button onclick="toggleSound()" class="bg-gray-400 hover:bg-gray-500 text-white font-bold py-2 rounded-xl text-sm transition">
+                                🔊 เปิด/ปิดเสียง
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            renderScreen(html);
+        }
+
+        function handleStartGame() {
+            const name = document.getElementById('input-name').value.trim();
+            const grade = document.getElementById('input-grade').value.trim();
+            const no = document.getElementById('input-no').value.trim();
+
+            if (!name || !grade || !no) {
+                playSound('wrong');
+                alert('⚠️ พี่ๆ ต้องกรอก ชื่อ, ชั้นเรียน และเลขที่ ให้ครบถ้วนก่อนเข้าเล่นนะครับ!');
+                return;
+            }
+
+            player.name = name;
+            player.grade = grade;
+            player.no = no;
+            saveProgress();
+            playSound('click');
+            showLevelMap();
+        }
+
+        // --- หน้าที่ 2: แผนที่ด่าน (Level Map) ---
+        function showLevelMap() {
+            const levels = [
+                { id: 1, title: "ด่าน 1: จับคู่คำศัพท์พยางค์", icon: "🤝" },
+                { id: 2, title: "ด่าน 2: เรียงลำดับพยางค์น้อย-มาก", icon: "📊" },
+                { id: 3, title: "ด่าน 3: มินิเกมเก็บพยางค์อักษร", icon: "🏃" },
+                { id: 4, title: "ด่าน 4: ตะลุยโจทย์คำและพยางค์", icon: "📝" },
+                { id: 5, title: "ด่าน 5: ศึกตัดสินท้าชนบอสใหญ่", icon: "👑" }
+            ];
+
+            let levelButtonsHtml = '';
+            levels.forEach(lvl => {
+                const isUnlocked = lvl.id <= player.unlockedLevel;
+                if (isUnlocked) {
+                    levelButtonsHtml += `
+                        <button onclick="startLevel(${lvl.id})" class="w-full bg-gradient-to-r from-amber-400 to-orange-400 text-white p-3 py-4 rounded-2xl flex items-center shadow-lg active:scale-95 border-2 border-white transition slide-in">
+                            <span class="text-3xl mr-3">${lvl.icon}</span>
+                            <div class="text-left">
+                                <p class="text-xs font-bold text-amber-100 font-game">ด่านที่ได้ปลดล็อก</p>
+                                <p class="text-base font-extrabold">${lvl.title}</p>
+                            </div>
+                            <span class="ml-auto bg-white text-orange-500 rounded-full px-2 py-0.5 text-xs font-black">ลุย!</span>
+                        </button>
+                    `;
+                } else {
+                    levelButtonsHtml += `
+                        <div class="w-full bg-gray-200 text-gray-400 p-3 py-4 rounded-2xl flex items-center border-2 border-gray-300 opacity-70">
+                            <span class="text-3xl mr-3 filter grayscale">🔒</span>
+                            <div class="text-left">
+                                <p class="text-xs font-bold font-game">ยังไม่เปิดใช้งาน</p>
+                                <p class="text-base font-extrabold">${lvl.title}</p>
+                            </div>
+                        </div>
+                    `;
+                }
+            });
+
+            const html = `
+                <div class="flex flex-col h-full space-y-4 pt-2">
+                    <div class="text-center">
+                        <h2 class="text-2xl font-black text-amber-600">🗺️ แผนที่การเดินทาง</h2>
+                        <p class="text-xs text-gray-500 font-game">เล่นให้ผ่านทีละด่านเพื่อปลดล็อกด่านต่อไปนะเด็กๆ</p>
+                    </div>
+
+                    <div class="flex-1 space-y-3 overflow-y-auto pr-1">
+                        ${levelButtonsHtml}
+                    </div>
+
+                    <button onclick="resetProgress()" class="w-full bg-rose-500 text-white text-xs font-bold py-2 rounded-xl active:scale-95 transition">
+                        🔄 รีเซ็ตข้อมูลเริ่มใหม่หมด
+                    </button>
+                </div>
+            `;
+            renderScreen(html);
+        }
+
+        function startLevel(id) {
+            playSound('click');
+            if (id === 1) playLevel1();
+            if (id === 2) playLevel2();
+            if (id === 3) playLevel3();
+            if (id === 4) playLevel4();
+            if (id === 5) playLevel5();
+        }
+
+        function completeLevel(id, pointsEarned) {
+            playSound('win');
+            player.score += pointsEarned;
+            if (player.unlockedLevel === id && player.unlockedLevel < 5) {
+                player.unlockedLevel = id + 1;
+            }
+            saveProgress();
+
+            const html = `
+                <div class="flex flex-col items-center justify-center h-full space-y-6 text-center slide-in">
+                    <div class="text-7xl animate-bounce">🎉</div>
+                    <h2 class="text-3xl font-black text-emerald-500">สุดยอดมาก! ผ่านด่านแล้ว</h2>
+                    <p class="text-base text-gray-600">พี่ๆ ทำภารกิจด่านที่ ${id} สำเร็จเรียบร้อย!<br>ได้รับแต้มโบนัสความเก่ง <span class="font-bold text-amber-500 font-game">+${pointsEarned}</span> คะแนน</p>
+                    <button onclick="showLevelMap()" class="w-full max-w-xs bg-emerald-500 text-white font-extrabold py-3 rounded-xl shadow-md text-lg active:scale-95 transition">
+                        กลับสู่แผนที่ด่าน 🗺️
+                    </button>
+                </div>
+            `;
+            renderScreen(html);
+        }
+
+        // --- ด่าน 1: เกมจับคู่ (Tap to Match) ---
+        let l1SelectedWord = null;
+        let l1SelectedType = null;
+        function playLevel1() {
+            // สุ่มตำแหน่งตัวเลือก
+            let leftWords = gameData.matchItems.map(item => item.word).sort(() => Math.random() - 0.5);
+            let rightTypes = gameData.matchItems.map(item => item.type).sort(() => Math.random() - 0.5);
+            let matchesLeft = gameData.matchItems.length;
+
+            function redrawL1() {
+                if (matchesLeft === 0) {
+                    completeLevel(1, 50);
+                    return;
+                }
+
+                let leftButtons = leftWords.map(w => w ? `<button id="w-${w}" onclick="clickL1Word('${w}')" class="w-full p-3 bg-amber-100 hover:bg-amber-200 text-gray-800 font-bold rounded-xl border-2 border-amber-300 text-center text-sm transition active:scale-95">${w}</button>` : `<div class="h-12 bg-gray-100 rounded-xl border border-dashed border-gray-300"></div>`).join('');
+                let rightButtons = rightTypes.map(t => t ? `<button id="t-${t.replace(/\s+/g, '')}" onclick="clickL1Type('${t}')" class="w-full p-3 bg-blue-100 hover:bg-blue-200 text-gray-800 font-bold rounded-xl border-2 border-blue-300 text-center text-xs transition active:scale-95">${t}</button>` : `<div class="h-12 bg-gray-100 rounded-xl border border-dashed border-gray-300"></div>`).join('');
+
+                const html = `
+                    <div class="flex flex-col h-full space-y-4 pt-1">
+                        <div class="text-center">
+                            <span class="bg-amber-500 text-white text-xs font-bold px-3 py-1 rounded-full font-game">ด่านที่ 1</span>
+                            <h2 class="text-xl font-extrabold text-gray-700 mt-1">🤝 จับคู่จับใจ คำและพยางค์</h2>
+                            <p class="text-xs text-gray-500">แตะที่คำศัพท์ด้านซ้าย แล้วแตะลักษณะพยางค์ด้านขวาให้ตรงกัน</p>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3 flex-1 items-center">
+                            <div class="space-y-2 flex flex-col justify-center">${leftButtons}</div>
+                            <div class="space-y-2 flex flex-col justify-center">${rightButtons}</div>
+                        </div>
+                        <button onclick="showLevelMap()" class="w-full bg-gray-300 font-bold py-2 rounded-xl text-sm">🏳️ ยอมแพ้กลับแผนที่</button>
+                    </div>
+                `;
+                renderScreen(html);
+                if (l1SelectedWord) document.getElementById(`w-${l1SelectedWord}`)?.classList.add('bg-amber-400', 'text-white');
+                if (l1SelectedType) document.getElementById(`t-${l1SelectedType.replace(/\s+/g, '')}`)?.classList.add('bg-blue-400', 'text-white');
+            }
+
+            window.clickL1Word = function(w) {
+                playSound('click'); l1SelectedWord = w; checkMatch();
+            };
+            window.clickL1Type = function(t) {
+                playSound('click'); l1SelectedType = t; checkMatch();
+            };
+
+            function checkMatch() {
+                if (l1SelectedWord && l1SelectedType) {
+                    let correctPair = gameData.matchItems.find(item => item.word === l1SelectedWord && item.type === l1SelectedType);
+                    if (correctPair) {
+                        playSound('correct');
+                        leftWords = leftWords.map(w => w === l1SelectedWord ? null : w);
+                        rightTypes = rightTypes.map(t => t === l1SelectedType ? null : t);
+                        matchesLeft--;
+                    } else {
+                        playSound('wrong');
+                        alert("❌ ยังไม่ถูกต้องนะ ลองจับคู่อีกครั้งนะครับพี่ๆ!");
+                    }
+                    l1SelectedWord = null; l1SelectedType = null;
+                    redrawL1();
+                } else {
+                    redrawL1();
+                }
+            }
+            redrawL1();
+        }
+
+        // --- ด่าน 2: เกมเรียงลำดับจำนวนพยางค์ (Sorting) ---
+        function playLevel2() {
+            // สุ่มสลับที่ข้อมูลเริ่มต้น
+            let currentList = [...gameData.sortItems].sort(() => Math.random() - 0.5);
+
+            function redrawL2() {
+                let itemsHtml = currentList.map((item, idx) => `
+                    <div class="flex items-center justify-between p-3 bg-purple-50 border-2 border-purple-300 rounded-xl shadow-sm slide-in">
+                        <span class="font-extrabold text-purple-700 text-sm">${item.text}</span>
+                        <div class="flex space-x-1">
+                            <button onclick="moveL2(${idx}, -1)" class="bg-purple-500 text-white font-bold p-2 px-3 rounded-lg text-xs active:scale-90">▲ ขึ้น</button>
+                            <button onclick="moveL2(${idx}, 1)" class="bg-purple-500 text-white font-bold p-2 px-3 rounded-lg text-xs active:scale-90">▼ ลง</button>
+                        </div>
+                    </div>
+                `).join('');
+
+                const html = `
+                    <div class="flex flex-col h-full space-y-4 pt-1">
+                        <div class="text-center">
+                            <span class="bg-purple-500 text-white text-xs font-bold px-3 py-1 rounded-full font-game">ด่านที่ 2</span>
+                            <h2 class="text-xl font-extrabold text-gray-700 mt-1">📊 เรียงลำดับพยางค์ น้อย ➡️ มาก</h2>
+                            <p class="text-xs text-gray-500">กดปุ่มขึ้น/ลงเพื่อเรียงคำศัพท์ที่มีพยางค์น้อยสุดไปหามากที่สุดให้ถูกต้อง</p>
+                        </div>
+                        <div class="flex-1 space-y-2 flex flex-col justify-center">${itemsHtml}</div>
+                        <button onclick="checkL2Order()" class="w-full bg-emerald-500 text-white font-black py-3 rounded-xl shadow-md text-base active:scale-95 transition">✅ ตรวจสอบความถูกต้อง</button>
+                        <button onclick="showLevelMap()" class="w-full bg-gray-300 font-bold py-2 rounded-xl text-sm">🏳️ กลับแผนที่</button>
+                    </div>
+                `;
+                renderScreen(html);
+            }
+
+            window.moveL2 = function(index, direction) {
+                playSound('click');
+                let targetIndex = index + direction;
+                if (targetIndex >= 0 && targetIndex < currentList.length) {
+                    let temp = currentList[index];
+                    currentList[index] = currentList[targetIndex];
+                    currentList[targetIndex] = temp;
+                    redrawL2();
+                }
+            };
+
+            window.checkL2Order = function() {
+                let isCorrect = true;
+                for (let i = 0; i < currentList.length - 1; i++) {
+                    if (currentList[i].weight > currentList[i+1].weight) {
+                        isCorrect = false; break;
+                    }
+                }
+                if (isCorrect) {
+                    completeLevel(2, 60);
+                } else {
+                    playSound('wrong');
+                    alert("❌ ลำดับจำนวนพยางค์ยังไม่ถูกต้องครับ ลองสลับตำแหน่งดูอีกทีนะ!");
+                }
+            };
+            redrawL2();
+        }
+
+        // --- ด่าน 3: มินิเกมแอคชันเก็บไอเทมบน Canvas ---
+        function playLevel3() {
+            const html = `
+                <div class="flex flex-col h-full space-y-2 pt-1 items-center justify-between">
+                    <div class="text-center">
+                        <span class="bg-pink-500 text-white text-xs font-bold px-3 py-1 rounded-full font-game">ด่านที่ 3</span>
+                        <h2 class="text-xl font-extrabold text-gray-700 mt-0.5">🏃 ตะลุยเก็บพยางค์อักษรสามส่วน</h2>
+                        <p class="text-[11px] text-gray-500">เก็บองค์ประกอบพยางค์: พยัญชนะ, สระ, วรรณยุกต์ และหลบหลีกสิ่งแปลกปลอม!</p>
+                    </div>
+
+                    <div class="w-full flex justify-between px-2 text-xs font-bold text-gray-700">
+                        <div>❤️ HP: <span id="canvas-hp" class="text-rose-500">3</span>/3</div>
+                        <div>⏱️ เวลาที่เหลือ: <span id="canvas-time" class="text-blue-500">20</span> วินาที</div>
+                    </div>
+
+                    <canvas id="miniGameCanvas" width="350" height="250" class="bg-sky-100 rounded-2xl border-4 border-sky-300 w-full max-w-[350px]"></canvas>
+
+                    <div class="w-full grid grid-cols-2 gap-4 max-w-[300px] py-1">
+                        <button id="btn-move-left" class="bg-sky-500 text-white text-2xl font-bold py-3 rounded-2xl active:bg-sky-700 shadow-md">⬅️ ซ้าย</button>
+                        <button id="btn-move-right" class="bg-sky-500 text-white text-2xl font-bold py-3 rounded-2xl active:bg-sky-700 shadow-md">ขวา ➡️</button>
+                    </div>
+
+                    <button onclick="stopL3Game(); showLevelMap();" class="w-full bg-gray-300 font-bold py-1.5 rounded-xl text-xs">🏳️ กลับแผนที่</button>
+                </div>
+            `;
+            renderScreen(html);
+
+            const canvas = document.getElementById('miniGameCanvas');
+            const ctx = canvas.getContext('2d');
+
+            let hp = 3;
+            let timeLeft = 20;
+            let basketX = canvas.width / 2 - 25;
+            const basketY = canvas.height - 30;
+            const basketWidth = 50;
+            const basketHeight = 20;
+            let items = [];
+            let gameInterval, spawnInterval;
+
+            const safePool = ["พยัญชนะ", "เสียงสระ", "วรรณยุกต์"];
+            const dangerPool = ["ระเบิดพยางค์", "สระเสีย", "พยัญชนะปลอม"];
+
+            function spawnItem() {
+                let isGood = Math.random() > 0.4;
+                let text = isGood ? safePool[Math.floor(Math.random() * safePool.length)] : dangerPool[Math.floor(Math.random() * dangerPool.length)];
+                items.push({
+                    x: Math.random() * (canvas.width - 60) + 10,
+                    y: 0,
+                    text: text,
+                    isGood: isGood,
+                    speed: 2.5 + Math.random() * 2
+                });
+            }
+
+            // ปุ่มกดควบคุมสำหรับสมาร์ทโฟน
+            let moveLeft = false;
+            let moveRight = false;
+            document.getElementById('btn-move-left').addEventListener('touchstart', () => moveLeft = true);
+            document.getElementById('btn-move-left').addEventListener('touchend', () => moveLeft = false);
+            document.getElementById('btn-move-right').addEventListener('touchstart', () => moveRight = true);
+            document.getElementById('btn-move-right').addEventListener('touchend', () => moveRight = false);
+            // รองรับเมาส์คอมพิวเตอร์
+            document.getElementById('btn-move-left').addEventListener('mousedown', () => moveLeft = true);
+            document.getElementById('btn-move-left').addEventListener('mouseup', () => moveLeft = false);
+            document.getElementById('btn-move-right').addEventListener('mousedown', () => moveRight = true);
+            document.getElementById('btn-move-right').addEventListener('mouseup', () => moveRight = false);
+
+            function updateGame() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                // ขยับตะกร้าของผู้เล่น
+                if (moveLeft && basketX > 0) basketX -= 5;
+                if (moveRight && basketX < canvas.width - basketWidth) basketX += 5;
+
+                // วาดตะกร้าผู้กล้า
+                ctx.fillStyle = '#F59E0B';
+                ctx.fillRect(basketX, basketY, basketWidth, basketHeight);
+                ctx.fillStyle = '#FFFFFF';
+                ctx.font = '11px sans-serif';
+                ctx.fillText('🧺 ตะกร้าคำ', basketX + 2, basketY + 14);
+
+                // จัดการวัตถุที่ล่วงหล่นมา
+                for (let i = items.length - 1; i >= 0; i--) {
+                    let it = items[i];
+                    it.y += it.speed;
+
+                    // วาดไอเทมแยกสีตามประเภทความปลอดภัย
+                    ctx.font = 'bold 12px Kanit';
+                    ctx.fillStyle = it.isGood ? '#10B981' : '#EF4444';
+                    ctx.fillText((it.isGood ? '🌟 ' : '💥 ') + it.text, it.x, it.y);
+
+                    // ตรวจจับกล่องชน (Collision) กับตะกร้า
+                    if (it.y >= basketY - 5 && it.y <= basketY + basketHeight && it.x >= basketX - 20 && it.x <= basketX + basketWidth) {
+                        if (it.isGood) {
+                            playSound('click');
+                            player.score += 5;
+                            document.getElementById('header-score').innerText = `⭐ คะแนน: ${player.score}`;
+                        } else {
+                            playSound('wrong');
+                            hp--;
+                            document.getElementById('canvas-hp').innerText = hp;
+                            if (hp <= 0) {
+                                stopL3Game();
+                                alert("😭 พลังชีวิตหมดเสียแล้ว! ลองใหม่อีกครั้งนะครับ");
+                                playLevel3();
+                                return;
+                            }
+                        }
+                        items.splice(i, 1);
+                        continue;
+                    }
+
+                    // หลุดขอบจอลงไปลบออกเพื่อประหยัดหน่วยความจำ
+                    if (it.y > canvas.height) {
+                        items.splice(i, 1);
+                    }
+                }
+            }
+
+            gameInterval = setInterval(updateGame, 1000 / 40);
+            spawnInterval = setInterval(spawnItem, 900);
+
+            let timerInterval = setInterval(() => {
+                timeLeft--;
+                const timeEl = document.getElementById('canvas-time');
+                if (timeEl) timeEl.innerText = timeLeft;
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    stopL3Game();
+                    completeLevel(3, 70);
+                }
+            }, 1000);
+
+            window.stopL3Game = function() {
+                clearInterval(gameInterval);
+                clearInterval(spawnInterval);
+                clearInterval(timerInterval);
+            };
+        }
+
+        // --- ด่าน 4: ตะลุยตอบคำถาม 4 ตัวเลือก (Quiz Screen) ---
+        function playLevel4() {
+            let currentIdx = 0;
+            let scoreEarned = 0;
+            let questions = gameData.quizItems;
+
+            function showQuestion() {
+                if (currentIdx >= questions.length) {
+                    completeLevel(4, scoreEarned);
+                    return;
+                }
+
+                let qObj = questions[currentIdx];
+                let optionsHtml = qObj.a.map((ans, i) => `
+                    <button onclick="answerL4(${i})" class="w-full text-left p-3 bg-white border-2 border-amber-300 hover:border-amber-500 font-medium text-sm rounded-xl transition active:scale-98 shadow-sm">
+                        ${i+1}. ${ans}
+                    </button>
+                `).join('');
+
+                const html = `
+                    <div class="flex flex-col h-full space-y-3 slide-in pt-1">
+                        <div class="flex justify-between items-center">
+                            <span class="bg-amber-500 text-white text-xs font-bold px-2.5 py-1 rounded-full font-game">ด่านที่ 4</span>
+                            <span class="text-xs font-bold font-game text-amber-600">ข้อที่ ${currentIdx + 1}/${questions.length}</span>
+                        </div>
+                        <div class="bg-amber-50 p-4 rounded-xl border border-amber-200">
+                            <h3 class="font-extrabold text-gray-800 text-base leading-snug">${qObj.q}</h3>
+                        </div>
+                        <div class="space-y-2 flex-1 flex flex-col justify-center">
+                            ${optionsHtml}
+                        </div>
+                        <button onclick="showLevelMap()" class="w-full bg-gray-300 font-bold py-2 rounded-xl text-xs">🏳️ ขอยอมแพ้</button>
+                    </div>
+                `;
+                renderScreen(html);
+            }
+
+            window.answerL4 = function(selectedIdx) {
+                let qObj = questions[currentIdx];
+                if (selectedIdx === qObj.c) {
+                    playSound('correct');
+                    scoreEarned += 10;
+                    alert(`✅ ถูกต้องคร้าบ!\\n💡 อธิบายเพิ่มเติม: ${qObj.exp}`);
+                } else {
+                    playSound('wrong');
+                    alert(`❌ ยังไม่ถูกน้า ข้อที่ถูกคือ: ${qObj.a[qObj.c]}\\n💡 อธิบายเพิ่มเติม: ${qObj.exp}`);
+                }
+                currentIdx++;
+                showQuestion();
+            };
+
+            showQuestion();
+        }
+
+        // --- ด่าน 5: ศึกบอสแบทเทิลสุดระทึก (Boss Battle) ---
+        function playLevel5() {
+            let bossHP = 100;
+            let playerHP = 100;
+            let currentQIdx = 0;
+            let questions = gameData.bossItems;
+
+            function showBossScreen() {
+                if (bossHP <= 0) {
+                    showCertificate();
+                    return;
+                }
+                if (playerHP <= 0) {
+                    playSound('wrong');
+                    alert("😭 แย่แล้ว! บอสใหญ่เอาชนะเราได้ ลองกลับไปทบทวนเพื่อกลับมาสู้ใหม่นะครับ");
+                    showLevelMap();
+                    return;
+                }
+                // ถ้าคำถามหมดแต่วัดผลไม่ได้ ให้วนซ้ำคำถามใหม่เพื่อความเสร็จสมบูรณ์ของภารกิจสู้บอส
+                if (currentQIdx >= questions.length) currentQIdx = 0;
+
+                let qObj = questions[currentQIdx];
+                let optionsHtml = qObj.a.map((ans, i) => `
+                    <button onclick="answerBoss(${i})" class="w-full text-left p-3 bg-red-50 border-2 border-red-200 hover:border-red-400 font-bold text-xs rounded-xl shadow-xs active:scale-95 transition">
+                        ⚔️ ${ans}
+                    </button>
+                `).join('');
+
+                const html = `
+                    <div class="flex flex-col h-full justify-between space-y-2 pt-1 slide-in">
+                        <div id="boss-avatar-box" class="text-center bg-red-100 p-2 rounded-xl border border-red-300 relative">
+                            <span class="text-4xl block">👹</span>
+                            <span class="font-black text-sm text-red-600 font-game">บอสใหญ่: พญามารอักขระทมิฬ</span>
+                            <div class="w-full bg-gray-300 h-3 rounded-full mt-1 overflow-hidden border border-gray-400">
+                                <div class="bg-red-500 h-full transition-all duration-300" style="width: ${bossHP}%"></div>
+                            </div>
+                            <span class="text-[10px] font-black text-red-700 font-game">HP: ${bossHP}/100</span>
+                        </div>
+
+                        <div class="bg-white p-3 rounded-xl border-2 border-red-500 shadow-inner">
+                            <h3 class="font-extrabold text-sm text-gray-800 text-center">คำถามโจมตีบอส: ${qObj.q}</h3>
+                        </div>
+
+                        <div class="space-y-1.5">${optionsHtml}</div>
+
+                        <div class="bg-emerald-50 p-2 rounded-xl border border-emerald-300">
+                            <div class="flex justify-between text-xs font-bold text-emerald-700">
+                                <span>🛡️ พลังชีวิตของพี่ๆ</span>
+                                <span class="font-game">${playerHP}/100</span>
+                            </div>
+                            <div class="w-full bg-gray-300 h-2.5 rounded-full mt-1 overflow-hidden">
+                                <div class="bg-emerald-500 h-full transition-all duration-300" style="width: ${playerHP}%"></div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                renderScreen(html);
+            }
+
+            window.answerBoss = function(selectedIdx) {
+                let qObj = questions[currentQIdx];
+                let avatarBox = document.getElementById('boss-avatar-box');
+
+                if (selectedIdx === qObj.c) {
+                    playSound('correct');
+                    bossHP -= 35; // ตอบถูกบอสโดนโจมตีอย่างแรง
+                    avatarBox.classList.add('boss-hurt');
+                    alert(`💥 ยอดเยี่ยม! ตอบถูกโจมตีบอสเลือดลดฮวบ!\\n💡 เฉลย: ${qObj.exp}`);
+                } else {
+                    playSound('wrong');
+                    playerHP -= 35; // ตอบผิดตัวเราโดนเวทมนตร์สะท้อนกลับ
+                    avatarBox.classList.add('shake');
+                    alert(`😭 อ๊ะ! บอสโจมตีเราสวนกลับแรงมาก\\n💡 ข้อที่ถูกคือ: ${qObj.a[qObj.c]}\\n💡 เฉลย: ${qObj.exp}`);
+                }
+
+                setTimeout(() => {
+                    currentQIdx++;
+                    showBossScreen();
+                }, 300);
+            };
+
+            showBossScreen();
+        }
+
+        // --- หน้าที่ 4: หน้าสรุปรับประกาศนียบัตร (Certificate Screen) ---
+        function showCertificate() {
+            playSound('win');
+            // ทำการอัปเดตค่าปลดล็อกและคะแนนรวม
+            player.score += 100; // แต้มล้มบอสใหญ่
+            saveProgress();
+
+            const html = `
+                <div class="flex flex-col h-full justify-between items-center text-center p-2 py-4 bg-amber-50 slide-in">
+                    <div class="space-y-1">
+                        <div class="text-5xl animate-bounce">🏆</div>
+                        <h2 class="text-2xl font-black text-amber-600">ใบประกาศนียบัตรผู้กล้า</h2>
+                        <p class="text-[11px] text-gray-500 font-game">สถาบันจอมยุทธ์คำและพยางค์ภาษาไทย ม.6</p>
+                    </div>
+
+                    <div class="w-full bg-white border-4 border-double border-amber-400 p-5 rounded-2xl shadow-md my-2 space-y-4 relative">
+                        <div class="absolute top-1 right-2 text-3xl opacity-20">💮</div>
+                        <p class="text-xs font-semibold text-gray-400">ขอรับรองว่าผู้ผ่านการทดสอบระดับยอดเยี่ยม</p>
+                        
+                        <div class="space-y-1">
+                            <h4 class="text-xl font-extrabold text-gray-800 underline decoration-amber-400 decoration-2">${player.name}</h4>
+                            <p class="text-sm font-bold text-amber-700">ระดับชั้นมัธยมศึกษาปีที่ 6 ห้อง ${player.grade} เลขที่ ${player.no}</p>
+                        </div>
+
+                        <p class="text-xs text-gray-600 leading-relaxed px-2">ได้สำเร็จหลักสูตรและพิชิตมินิเกมครบถ้วนทั้ง 5 ด่าน มีความรู้ความเข้าใจเรื่ององค์ประกอบพยางค์ การประสมคำ และมาตรวัดคำมูลคำซ้อนเป็นที่ประจักษ์</p>
+                        
+                        <div class="bg-amber-100 p-2 rounded-xl">
+                            <span class="text-xs font-bold text-amber-800">🏆 คะแนนเกียรติยศรวมทั้งสิ้น</span>
+                            <div class="text-2xl font-black text-orange-600 font-game">${player.score} แต้ม</div>
+                        </div>
+                    </div>
+
+                    <div class="w-full space-y-2">
+                        <p class="text-sm font-extrabold text-rose-500 blink-text">📸 แคปหน้าจอนี้ส่งคุณครูได้เลยนะครับเด็กๆ!</p>
+                        <button onclick="resetProgress()" class="w-full bg-amber-500 hover:bg-amber-600 text-white font-extrabold py-2.5 rounded-xl text-base shadow-md active:scale-95 transition">
+                            🔄 กลับไปเล่นอีกครั้ง (รีเซ็ตระบบ)
+                        </button>
+                    </div>
+                </div>
+            `;
+            renderScreen(html);
+        }
+
+        // เริ่มต้นการรันระบบเกมครั้งแรกเมื่อเปิดหน้าเว็บ
+        window.onload = initGame;
+    </script>
+</body>
+</html>
